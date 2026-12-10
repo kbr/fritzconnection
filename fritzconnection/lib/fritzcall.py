@@ -141,6 +141,26 @@ class FritzCall(AbstractLibraryBase):
         """
         return self.get_calls(OUT_CALL_TYPE, update, num, days)
 
+    def get_deflections(self) -> list[dict[str, str]]:
+        """
+        Return a list of the call deflections configured on the
+        Fritz!Box. Every deflection is a dictionary with the original
+        xml-node names as keys (like *DeflectionId*, *Enable*, *Type*,
+        *Number*, *DeflectionToNumber*, *Mode*, *Outgoing* and
+        *PhonebookID*) and the node values as strings. Empty nodes
+        have an empty string as value. If no deflection is configured
+        an empty list is returned.
+        """
+        result = self.fc.call_action(SERVICE, 'GetDeflections')
+        deflection_list = result['NewDeflectionList']
+        if not deflection_list:
+            return []
+        root = get_xml_root(deflection_list)
+        return [
+            {node.tag: node.text or '' for node in item}
+            for item in root.iter('Item')
+        ]
+
     def dial(self, number: str) -> None:
         """
         Dials the given *number* (number must be a string, as phone
