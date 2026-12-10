@@ -411,6 +411,31 @@ class FritzStatus(AbstractLibraryBase):
         response = self.fc.http_interface.call_url(url, payload)
         return list(map(int, response.json()["CPUTEMP"].split(",")))
 
+    def get_current_user_rights(self) -> dict[str, str]:
+        """
+        Returns a dictionary with the access rights of the user logged
+        in for the current connection. The keys are the rights-areas
+        like 'BoxAdmin', 'Phone', 'Dial', 'NAS', 'HomeAuto' or 'App' and
+        the values the corresponding access level as string: 'none',
+        'read' or 'readwrite'. If no rights are reported an empty
+        dictionary is returned.
+        """
+        result = self.fc.call_action(
+            "LANConfigSecurity1", "X_AVM-DE_GetCurrentUser"
+        )
+        rights = result["NewX_AVM-DE_CurrentUserRights"]
+        if not rights:
+            return {}
+        user_rights = {}
+        path = None
+        for node in get_xml_root(rights):
+            if node.tag == "path":
+                path = node.text
+            elif node.tag == "access" and path is not None:
+                user_rights[path] = node.text
+                path = None
+        return user_rights
+
     def get_default_connection_service(self) -> DefaultConnectionService:
         """
         Returns a namedtuple of type DefaultConnectionService:
