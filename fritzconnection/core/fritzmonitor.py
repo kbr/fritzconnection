@@ -231,6 +231,10 @@ class FritzMonitor:
                 # Therefore be sure to set a timeout at socket creation (elsewhere).
                 # So just try again after timeout.
                 continue
+            except ConnectionResetError:
+                # a reset connection is a lost connection: handle it like an
+                # empty response and try to reconnect below.
+                raw_data = b""
             if not raw_data:
                 # empty response indicates a lost connection.
                 # try to reconnect.

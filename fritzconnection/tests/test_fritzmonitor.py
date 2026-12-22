@@ -38,6 +38,26 @@ class MockSocket:
         return chunk.encode("utf-8")
 
 
+class MockResetSocket(MockSocket):
+    """
+    Dummy socket to simulate a connection reset on the first recv call.
+    """
+
+    def __init__(self, mock_data=None, timeout=None):
+        super().__init__(mock_data=mock_data, timeout=timeout)
+        self.reset_called = False
+        self.connect_called_num = 0
+
+    def connect(self, *args):
+        self.connect_called_num += 1
+
+    def recv(self, chunk_size=None):
+        if not self.reset_called:
+            self.reset_called = True
+            raise ConnectionResetError("mock connection reset")
+        return super().recv(chunk_size)
+
+
 class MockReconnectSocket(MockSocket):
     """
     Dummy socket to simulate a single reconnect.
@@ -364,6 +384,25 @@ def test_terminate_thread_on_failed_reconnection(
         assert fm.monitor_thread is None
     fm.stop()
 
+
+
+def test_reconnect_after_connection_reset():
+    """
+    A ConnectionResetError on recv must be handled like a lost connection:
+    the monitor has to reconnect and keep receiving events.
+    """
+    mock_socket = MockResetSocket(
+        mock_data="CALL;20201031;12;34\n", timeout=0.01
+    )
+    fm = FritzMonitor()
+    event_queue = fm.start(
+        sock=mock_socket, reconnect_delay=0.001, reconnect_tries=5
+    )
+    time.sleep(0.05)
+    assert fm.is_alive is True
+    assert mock_socket.connect_called_num == 2
+    assert event_queue.get_nowait() == "CALL;20201031;12;34"
+    fm.stop()
 
 
 def test_restart_failed_monitor():
