@@ -113,7 +113,8 @@ class FritzHttp:
             raise FritzAuthorizationError(msg)
         # This can be from the 400 or 500 error-family.
         # Most often these errors are triggered by a malformed payload,
-        # therefore include the payload in the message:
+        # therefore include the payload (without the sid) in the message:
+        payload = {k: v for k, v in payload.items() if k != "sid"}
         msg = f"{msg}, payload: {payload}"
         raise FritzHttpInterfaceError(msg)
 
