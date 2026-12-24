@@ -12,7 +12,10 @@ Access the AVM Fritz!Box AHA-HTTP-Interface
 import hashlib
 from http import HTTPStatus
 from http.client import HTTP_PORT
+from urllib.parse import urlsplit
 from xml.etree import ElementTree as etree
+
+import requests
 
 from fritzconnection.core.exceptions import (
     FritzHttpInterfaceError,
@@ -23,6 +26,7 @@ from fritzconnection.core.exceptions import (
 URL_LOGIN = "/login_sid.lua?version=2"
 URL_HOMEAUTOSWITCH = "/webservices/homeautoswitch.lua"
 PBKDF2_CHALLENGE_INDICATOR = "2$"
+INVALID_SID = "0000000000000000"  # never valid, i.e. after a failed login
 
 
 class FritzHttp:
@@ -100,11 +104,18 @@ class FritzHttp:
         use undocumented endpoints because they can change any time without
         notice. So an application may not survive a router OS update.
         """
-        for sid in self._get_sid():
+        for sid, is_new in self._get_sid():
             payload['sid'] = sid
             with self.fc.session.get(url, params=payload) as response:
-                if response.status_code == HTTPStatus.OK:
+                if response.status_code == HTTPStatus.OK and (
+                    not self._is_redirected_to_start_page(response)
+                    or self._is_valid_sid(sid, default=is_new)
+                ):
                     return response
+
+        if response.status_code == HTTPStatus.OK:
+            # redirected to the start page because of an invalid sid
+            raise FritzAuthorizationError("Request failed: got no valid sid")
 
         msg = f"Request failed: http error code '{response.status_code}'"
         if response.status_code == HTTPStatus.FORBIDDEN:
@@ -118,18 +129,53 @@ class FritzHttp:
         msg = f"{msg}, payload: {payload}"
         raise FritzHttpInterfaceError(msg)
 
+    @staticmethod
+    def _is_redirected_to_start_page(response):
+        """
+        Returns True if the request for another page ended up on the
+        start page. This is the way some pages (i.e. query.lua) respond
+        to an invalid sid instead of returning the status code 403. But
+        other pages (i.e. login.lua) do this with a valid sid as well.
+        """
+        if not response.history:
+            return False
+        requested_path = urlsplit(response.history[0].url).path
+        return requested_path != "/" and urlsplit(response.url).path == "/"
+
+    def _is_valid_sid(self, sid, default):
+        """
+        Asks the router whether the given sid is still valid. If so, the
+        router returns the same sid, otherwise the INVALID_SID. Returns
+        `default` if there is no such answer.
+        """
+        if sid in (None, INVALID_SID):
+            return False
+        try:
+            with self.fc.session.post(
+                self.login_url, data={"sid": sid}, timeout=self.fc.timeout
+            ) as response:
+                response.raise_for_status()
+                answer = etree.fromstring(response.text).findtext("SID")
+        except (requests.RequestException, etree.ParseError):
+            return default
+        return answer == sid if answer in (sid, INVALID_SID) else default
+
     def _get_sid(self):
         """
         Generator to provide the sid two times in case the first try
-        failed. This can happen on an invalide or expired sid. In this
-        case the sid gets regenerated for the second try.
+        failed. This can happen on an invalid or expired sid. In this
+        case the sid gets regenerated for the second try. The sid comes
+        with a flag telling whether it is a new one.
         """
-        if self.sid is None:
+        is_new = self.sid is None
+        if is_new:
             # a session id of None can lead to irritation
             self._set_sid_from_box()
-        yield self.sid
+        yield self.sid, is_new
+        if is_new and self.sid == INVALID_SID:
+            return  # don't repeat a failed login
         self._set_sid_from_box()
-        yield self.sid
+        yield self.sid, True
 
     def _set_sid_from_box(self):
         """
